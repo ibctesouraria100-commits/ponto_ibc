@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#1e3a8a" />
+  <title>Folha de Ponto Digital</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <style>
+    body { -webkit-tap-highlight-color: transparent; }
+    canvas { touch-action: none; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- TOPO -->
+  <header class="bg-blue-900 text-white px-4 py-4 shadow-md flex items-center justify-between">
+    <div>
+      <h1 class="text-base font-bold leading-tight">INSTITUTO BATISTA CORRENTINO</h1>
+      <p class="text-xs text-blue-200">Registro Eletrônico de Ponto</p>
+    </div>
+    <button id="btnSair" onclick="sair()" class="hidden text-xs bg-blue-800 hover:bg-blue-700 px-3 py-1.5 rounded-lg border border-blue-700">
+      Trocar Usuário
+    </button>
+  </header>
+
+  <!-- TELA 1: LOGIN COM MATRÍCULA E PIN OPCIONAL -->
+  <main id="telaLogin" class="flex-1 flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-2xl shadow-lg p-6 space-y-4">
+      <div class="text-center">
+        <div class="w-12 h-12 bg-blue-100 text-blue-900 rounded-full flex items-center justify-center mx-auto mb-2 font-bold text-xl">
+          ⏱
+        </div>
+        <h2 class="text-lg font-bold text-slate-800">Identificação</h2>
+        <p class="text-xs text-slate-500">Informe sua matrícula (e PIN, se cadastrado)</p>
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">Matrícula / Código</label>
+        <input id="inputMatricula" type="text" placeholder="Ex: 101"
+          class="w-full border border-slate-300 rounded-xl px-4 py-3 text-center text-lg font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-blue-600" />
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">PIN (opcional se não houver PIN)</label>
+        <input id="inputPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••"
+          class="w-full border border-slate-300 rounded-xl px-4 py-2.5 text-center text-base font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-blue-600" />
+      </div>
+
+      <button onclick="fazerLogin()"
+        class="w-full bg-blue-900 hover:bg-blue-800 active:scale-[0.99] text-white font-semibold py-3.5 rounded-xl shadow transition">
+        Acessar Folha de Ponto
+      </button>
+
+      <p id="erroLogin" class="text-xs text-red-600 text-center hidden"></p>
+      <p class="text-[11px] text-slate-400 text-center">
+        Teste sem Firebase: matrícula <strong>101</strong> (PIN 1234) ou <strong>102</strong> (sem PIN)
+      </p>
+    </div>
+  </main>
+
+  <!-- TELA 2: PAINEL DO FUNCIONÁRIO -->
+  <main id="telaApp" class="hidden flex-1 max-w-md w-full mx-auto p-4 space-y-4 pb-12">
+
+    <section class="bg-white rounded-2xl shadow p-4 border border-slate-200">
+      <div class="flex justify-between items-start gap-2">
+        <div>
+          <span id="badgeTurno" class="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded inline-block">---</span>
+          <h2 id="nomeFunc" class="text-base font-bold text-slate-900 mt-1">---</h2>
+          <p id="cargoFunc" class="text-xs text-slate-500">---</p>
+        </div>
+        <div class="text-right shrink-0">
+          <div id="relogioHora" class="text-2xl font-extrabold text-blue-900 tabular-nums">--:--:--</div>
+          <div id="relogioData" class="text-xs text-slate-500">--/--/----</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MÓDULO DE FECHAMENTO NO ÚLTIMO DIA ÚTIL -->
+    <section id="boxFechamento" class="hidden bg-amber-50 border-2 border-amber-400 rounded-2xl p-4 space-y-3 shadow-sm">
+      <div class="flex items-start gap-2">
+        <span class="text-xl">📋</span>
+        <div>
+          <h3 class="text-sm font-bold text-amber-900">Fechamento Mensal Liberado</h3>
+          <p class="text-xs text-amber-800">
+            Existem <strong id="qtdPendentes">0</strong> dia(s) útil(eis) sem registro/assinatura neste mês. Justifique cada data abaixo para encerrar sua folha.
+          </p>
+        </div>
+      </div>
+
+      <div id="listaDiasPendentes" class="space-y-3 max-h-80 overflow-y-auto pr-1"></div>
+
+      <div class="pt-2 border-t border-amber-200">
+        <label class="block text-xs font-bold text-amber-950 mb-1">Assinatura de Confirmação do Mês:</label>
+        <div class="bg-white border border-amber-300 rounded-xl overflow-hidden">
+          <canvas id="canvasFechamento" height="110" class="w-full block"></canvas>
+        </div>
+        <div class="flex justify-between items-center mt-1">
+          <button type="button" onclick="limparCanvas('canvasFechamento')" class="text-xs text-amber-800 underline">Limpar assinatura</button>
+          <span class="text-[11px] text-amber-700">Assine com o dedo no quadro acima</span>
+        </div>
+      </div>
+
+      <button onclick="salvarFechamentoMensal()"
+        class="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-3 rounded-xl shadow text-sm">
+        Confirmar Justificativas e Assinar Mês
+      </button>
+    </section>
+
+    <!-- REGISTRO DO DIA ATUAL -->
+    <section class="bg-white rounded-2xl shadow p-4 border border-slate-200 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-bold text-slate-800">Marcações de Hoje</h3>
+        <span id="statusDiaBadge" class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">
+          Em aberto
+        </span>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2.5 text-center">
+        <div id="card_e1" class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+          <span id="lbl_e1" class="block text-[11px] text-slate-500">1º Turno — Entrada</span>
+          <strong id="slot_e1" class="text-base font-bold text-slate-800">--:--</strong>
+        </div>
+        <div id="card_s1" class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+          <span id="lbl_s1" class="block text-[11px] text-slate-500">1º Turno — Saída</span>
+          <strong id="slot_s1" class="text-base font-bold text-slate-800">--:--</strong>
+        </div>
+        <div id="card_e2" class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+          <span id="lbl_e2" class="block text-[11px] text-slate-500">2º Turno — Entrada</span>
+          <strong id="slot_e2" class="text-base font-bold text-slate-800">--:--</strong>
+        </div>
+        <div id="card_s2" class="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+          <span id="lbl_s2" class="block text-[11px] text-slate-500">2º Turno — Saída</span>
+          <strong id="slot_s2" class="text-base font-bold text-slate-800">--:--</strong>
+        </div>
+      </div>
+
+      <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-3">
+        <div class="flex items-center justify-between">
+          <span id="avisoTurnoAuto" class="text-[11px] font-semibold text-emerald-700">
+            ✔ Turno filtrado automaticamente pelo seu horário
+          </span>
+          <button type="button" onclick="aplicarDeteccaoAutomaticaTurno(true)" class="text-[11px] text-blue-700 underline">
+            Detectar hora atual
+          </button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Turno</label>
+            <select id="selectTurno" onchange="verificarEntradaAusenteNaSaida()"
+              class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-semibold bg-white">
+              <option value="1">1º Turno</option>
+              <option value="2">2º Turno</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">Tipo de Registro</label>
+            <select id="selectTipoBatida" onchange="verificarEntradaAusenteNaSaida()"
+              class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-semibold bg-white">
+              <option value="ENTRADA">Entrada (Hora Atual)</option>
+              <option value="SAIDA">Saída (Hora Atual)</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="boxEntradaManual" class="hidden bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2">
+          <p class="text-[11px] font-bold text-amber-900">
+            ⚠ Entrada deste turno ainda não foi registrada! Informe manualmente:
+          </p>
+          <div>
+            <label class="block text-[11px] font-semibold text-amber-900 mb-1">Horário de Entrada Manual (HH:MM)</label>
+            <input id="inputEntradaManualHora" type="time"
+              class="w-full border border-amber-400 rounded-lg px-2.5 py-1.5 text-xs font-bold bg-white" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-amber-900 mb-1">Justificativa do Esquecimento (Obrigatória)</label>
+            <input id="inputEntradaManualJust" type="text" placeholder="Ex: Esqueci de bater ao chegar no turno"
+              class="w-full border border-amber-400 rounded-lg px-2.5 py-1.5 text-xs bg-white" />
+          </div>
+        </div>
+
+        <button id="btnRegistrarPonto" onclick="registrarBatida()"
+          class="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold py-3.5 rounded-xl shadow transition text-sm">
+          Registrar Horário Agora
+        </button>
+      </div>
+
+      <!-- ASSINATURA DIÁRIA -->
+      <div id="areaAssinaturaDiaria" class="pt-3 border-t border-slate-100 space-y-2">
+        <div class="flex justify-between items-center">
+          <label class="text-xs font-bold text-slate-700">Assinatura do Dia (Obrigatória para validar o dia)</label>
+          <button type="button" onclick="limparCanvas('canvasDia')" class="text-xs text-blue-700 underline">Limpar</button>
+        </div>
+        <div class="border border-slate-300 rounded-xl bg-slate-50 overflow-hidden">
+          <canvas id="canvasDia" height="100" class="w-full block"></canvas>
+        </div>
+        <button id="btnAssinarDia" onclick="assinarDiaAtual()"
+          class="w-full bg-blue-900 hover:bg-blue-800 text-white font-semibold py-2.5 rounded-xl text-xs shadow">
+          Salvar Assinatura de Hoje
+        </button>
+      </div>
+
+      <div id="areaAssinadoOk" class="hidden bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-center">
+        <p class="text-xs font-bold text-emerald-800">✔ Dia registrado e assinado com sucesso!</p>
+        <img id="imgAssinaturaHoje" alt="Assinatura" class="h-12 mx-auto mt-1 object-contain" />
+      </div>
+    </section>
+
+    <!-- RESUMO DO MÊS -->
+    <section class="bg-white rounded-2xl shadow p-4 border border-slate-200 space-y-2">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-bold text-slate-800">Espelho do Mês Atual</h3>
+        <span class="text-[11px] text-slate-400">Dias anteriores bloqueados</span>
+      </div>
+      <div id="listaHistoricoMes" class="divide-y divide-slate-100 text-xs max-h-72 overflow-y-auto"></div>
+    </section>
+  </main>
+
+  <script>
+    const firebaseConfig = {
+      apiKey: "AIzaSyB5sxEamiJO6sL7_z__fqBag69S-5imw74",
+      authDomain: "ibc-ponto-digital.firebaseapp.com",
+      databaseURL: "https://ibc-ponto-digital-default-rtdb.firebaseio.com",
+      projectId: "ibc-ponto-digital",
+      storageBucket: "ibc-ponto-digital.firebasestorage.app",
+      messagingSenderId: "551527152608",
+      appId: "1:551527152608:web:c0cf31c8045e4b531b8985",
+      measurementId: "G-6PKNP8ETST"
+    };
+
+    const usarFirebase = Boolean(firebaseConfig.apiKey && firebaseConfig.databaseURL);
+    let db = null;
+    if (usarFirebase) {
+      firebase.initializeApp(firebaseConfig);
+      db = firebase.database();
+    }
+
+    const STORAGE_KEY = "ibc_ponto_db_v1";
+
+    function lerDBLocal() {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) return JSON.parse(raw);
+      const inicial = {
+        config: {
+          empresa: "INSTITUTO BATISTA CORRENTINO",
+          cnpj: "06.590.012/0001-08",
+          endereco: "AV ALDINA FREITAS DE ARAÚJO NOGUEIRA, 02",
+          senhaAdmin: "1234",
+          toleranciaMin: 10,
+          fechamentoForcado: {}
+        },
+        feriados: {
+          "2026-12-25": "Natal"
+        },
+        funcionarios: {
+          "101": {
+            matricula: "101",
+            pin: "1234",
+            nome: "MATEUS SANTOS LUZ",
+            funcao: "Tesoureiro",
+            ctps: "00000045362",
+            turno1Inicio: "07:30",
+            turno1Fim: "11:30",
+            turno2Inicio: "13:30",
+            turno2Fim: "17:30"
+          },
+          "102": {
+            matricula: "102",
+            pin: "",
+            nome: "PROFESSOR(A) TARDE",
+            funcao: "Professor(a)",
+            ctps: "00000098765",
+            turno1Inicio: "",
+            turno1Fim: "",
+            turno2Inicio: "13:00",
+            turno2Fim: "17:00"
+          }
+        },
+        registros: {}
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(inicial));
+      return inicial;
+    }
+
+    function salvarDBLocal(data) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    }
+
+    async function dbGet(path) {
+      if (usarFirebase) {
+        const snap = await db.ref(path).once("value");
+        return snap.val();
+      }
+      const data = lerDBLocal();
+      if (!path) return data;
+      return path.split("/").filter(Boolean).reduce((acc, k) => (acc ? acc[k] : undefined), data);
+    }
+
+    async function dbSet(path, value) {
+      if (usarFirebase) {
+        await db.ref(path).set(value);
+        return;
+      }
+      const data = lerDBLocal();
+      const parts = path.split("/").filter(Boolean);
+      let ref = data;
+      for (let i = 0; i < parts.length - 1; i++) {
+        if (!ref[parts[i]]) ref[parts[i]] = {};
+        ref = ref[parts[i]];
+      }
+      ref[parts[parts.length - 1]] = value;
+      salvarDBLocal(data);
+    }
+
+    async function obterHoraOficialAgora() {
+      if (!usarFirebase) return new Date();
+      try {
+        const offsetSnap = await db.ref(".info/serverTimeOffset").once("value");
+        const offset = offsetSnap.val() || 0;
+        return new Date(Date.now() + offset);
+      } catch (e) {
+        return new Date();
+      }
+    }
+
+    let usuarioAtual = null;
+    let mesAtualKey = "";
+    let hojeKey = "";
+    let diasPendentesGlobal = [];
+    let regHojeCache = {};
+
+    function pad(n) { return String(n).padStart(2, "0"); }
+
+    function horaParaMinutos(hhmm) {
+      if (!hhmm || !hhmm.includes(":")) return null;
+      const [h, m] = hhmm.split(":").map(Number);
+      if (Number.isNaN(h) || Number.isNaN(m)) return null;
+      return h * 60 + m;
+    }
+
+    function formatarJornadaFuncionario(func) {
+      const partes = [];
+      if (func.turno1Inicio || func.turno1Fim) {
+        partes.push(`1º: ${func.turno1Inicio || "--:--"} às ${func.turno1Fim || "--:--"}`);
+      }
+      if (func.turno2Inicio || func.turno2Fim) {
+        partes.push(`2º: ${func.turno2Inicio || "--:--"} às ${func.turno2Fim || "--:--"}`);
+      }
+      return partes.length ? partes.join(" • ") : "Horário livre / não definido";
+    }
+
+    function formatarDataKey(dateObj) {
+      return `${dateObj.getFullYear()}-${pad(dateObj.getMonth() + 1)}-${pad(dateObj.getDate())}`;
+    }
+
+    function formatarDataBR(dateKey) {
+      const [y, m, d] = dateKey.split("-");
+      return `${d}/${m}/${y}`;
+    }
+
+    function obterDiasUteisDoMes(ano, mesZeroBased, feriadosObj = {}) {
+      const dias = [];
+      const totalDias = new Date(ano, mesZeroBased + 1, 0).getDate();
+      for (let d = 1; d <= totalDias; d++) {
+        const dt = new Date(ano, mesZeroBased, d);
+        const diaSemana = dt.getDay();
+        const key = formatarDataKey(dt);
+        if (diaSemana !== 0 && diaSemana !== 6 && !feriadosObj[key]) {
+          dias.push(key);
+        }
+      }
+      return dias;
+    }
+
+    function atualizarRelogio() {
+      const agora = new Date();
+      document.getElementById("relogioHora").textContent =
+        `${pad(agora.getHours())}:${pad(agora.getMinutes())}:${pad(agora.getSeconds())}`;
+      document.getElementById("relogioData").textContent =
+        `${pad(agora.getDate())}/${pad(agora.getMonth() + 1)}/${agora.getFullYear()}`;
+    }
+    setInterval(atualizarRelogio, 1000);
+    atualizarRelogio();
+
+    const canvasStates = {};
+
+    function inicializarCanvas(canvasId) {
+      const canvas = document.getElementById(canvasId);
+      const ctx = canvas.getContext("2d");
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width || 320;
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "#0f172a";
+
+      canvasStates[canvasId] = { desenhando: false, assinado: false };
+
+      const getPos = (e) => {
+        const r = canvas.getBoundingClientRect();
+        const touch = e.touches ? e.touches[0] : e;
+        return {
+          x: (touch.clientX - r.left) * (canvas.width / r.width),
+          y: (touch.clientY - r.top) * (canvas.height / r.height)
+        };
+      };
+
+      const start = (e) => {
+        e.preventDefault();
+        canvasStates[canvasId].desenhando = true;
+        const pos = getPos(e);
+        ctx.beginPath();
+        ctx.moveTo(pos.x, pos.y);
+      };
+
+      const move = (e) => {
+        if (!canvasStates[canvasId].desenhando) return;
+        e.preventDefault();
+        const pos = getPos(e);
+        ctx.lineTo(pos.x, pos.y);
+        ctx.stroke();
+        canvasStates[canvasId].assinado = true;
+      };
+
+      const end = () => {
+        canvasStates[canvasId].desenhando = false;
+      };
+
+      canvas.onmousedown = start;
+      canvas.onmousemove = move;
+      window.addEventListener("mouseup", end);
+      canvas.ontouchstart = start;
+      canvas.ontouchmove = move;
+      canvas.ontouchend = end;
+    }
+
+    function limparCanvas(canvasId) {
+      const canvas = document.getElementById(canvasId);
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (canvasStates[canvasId]) canvasStates[canvasId].assinado = false;
+    }
+
+    async function fazerLogin() {
+      const mat = document.getElementById("inputMatricula").value.trim();
+      const pin = document.getElementById("inputPin").value.trim();
+      const erroEl = document.getElementById("erroLogin");
+      erroEl.classList.add("hidden");
+
+      if (!mat) {
+        erroEl.textContent = "Digite sua matrícula.";
+        erroEl.classList.remove("hidden");
+        return;
+      }
+
+      const func = await dbGet(`funcionarios/${mat}`);
+      if (!func) {
+        erroEl.textContent = "Matrícula não encontrada. Verifique com a secretaria.";
+        erroEl.classList.remove("hidden");
+        return;
+      }
+
+      if (func.pin && func.pin !== pin) {
+        erroEl.textContent = "PIN inválido para esta matrícula.";
+        erroEl.classList.remove("hidden");
+        return;
+      }
+
+      usuarioAtual = func;
+      localStorage.setItem("ibc_ponto_matricula", mat);
+
+      document.getElementById("telaLogin").classList.add("hidden");
+      document.getElementById("telaApp").classList.remove("hidden");
+      document.getElementById("btnSair").classList.remove("hidden");
+
+      document.getElementById("nomeFunc").textContent = func.nome;
+      document.getElementById("cargoFunc").textContent = `${func.funcao} • Matrícula: ${func.matricula}`;
+      document.getElementById("badgeTurno").textContent = formatarJornadaFuncionario(func);
+
+      document.getElementById("lbl_e1").textContent =
+        func.turno1Inicio ? `1º Turno (${func.turno1Inicio}) — Entrada` : "1º Turno — Entrada";
+      document.getElementById("lbl_s1").textContent =
+        func.turno1Fim ? `1º Turno (${func.turno1Fim}) — Saída` : "1º Turno — Saída";
+      document.getElementById("lbl_e2").textContent =
+        func.turno2Inicio ? `2º Turno (${func.turno2Inicio}) — Entrada` : "2º Turno — Entrada";
+      document.getElementById("lbl_s2").textContent =
+        func.turno2Fim ? `2º Turno (${func.turno2Fim}) — Saída` : "2º Turno — Saída";
+
+      inicializarCanvas("canvasDia");
+      await carregarDadosDoMes();
+    }
+
+    function sair() {
+      localStorage.removeItem("ibc_ponto_matricula");
+      usuarioAtual = null;
+      document.getElementById("inputPin").value = "";
+      document.getElementById("telaApp").classList.add("hidden");
+      document.getElementById("btnSair").classList.add("hidden");
+      document.getElementById("telaLogin").classList.remove("hidden");
+    }
+
+    function detectarTurnoRealPorHorario(func, agoraMinutos) {
+      const t1Ini = horaParaMinutos(func.turno1Inicio);
+      const t1Fim = horaParaMinutos(func.turno1Fim);
+      const t2Ini = horaParaMinutos(func.turno2Inicio);
+      const t2Fim = horaParaMinutos(func.turno2Fim);
+
+      const temT1 = t1Ini !== null || t1Fim !== null;
+      const temT2 = t2Ini !== null || t2Fim !== null;
+
+      if (temT1 && !temT2) return "1";
+      if (temT2 && !temT1) return "2";
+
+      if (temT1 && temT2) {
+        const inicioT1 = t1Ini !== null ? t1Ini : 0;
+        const fimT1 = t1Fim !== null ? t1Fim : inicioT1 + 240;
+        const inicioT2 = t2Ini !== null ? t2Ini : fimT1 + 60;
+        const fronteira = Math.floor((fimT1 + inicioT2) / 2);
+        return agoraMinutos <= fronteira ? "1" : "2";
+      }
+
+      return agoraMinutos < 12 * 60 ? "1" : "2";
+    }
+
+    async function aplicarDeteccaoAutomaticaTurno(forcarTipo = false) {
+      if (!usuarioAtual) return;
+      const agora = await obterHoraOficialAgora();
+      const agoraMin = agora.getHours() * 60 + agora.getMinutes();
+      const turnoDetectado = detectarTurnoRealPorHorario(usuarioAtual, agoraMin);
+
+      const selectTurno = document.getElementById("selectTurno");
+      const selectTipo = document.getElementById("selectTipoBatida");
+      selectTurno.value = turnoDetectado;
+
+      const campoEntrada = turnoDetectado === "1" ? "e1" : "e2";
+      const campoSaida = turnoDetectado === "1" ? "s1" : "s2";
+
+      if (forcarTipo) {
+        if (!regHojeCache[campoEntrada]) selectTipo.value = "ENTRADA";
+        else if (!regHojeCache[campoSaida]) selectTipo.value = "SAIDA";
+        else selectTipo.value = "ENTRADA";
+      }
+
+      const nomeTurno = turnoDetectado === "1" ? "1º Turno" : "2º Turno";
+      const tipoTxt = selectTipo.value === "ENTRADA" ? "Entrada" : "Saída";
+      document.getElementById("avisoTurnoAuto").textContent =
+        `✔ Filtrado automaticamente: ${nomeTurno} • ${tipoTxt}`;
+
+      verificarEntradaAusenteNaSaida();
+    }
+
+    function verificarEntradaAusenteNaSaida() {
+      const turno = document.getElementById("selectTurno").value;
+      const tipo = document.getElementById("selectTipoBatida").value;
+      const campoEntrada = turno === "1" ? "e1" : "e2";
+      const boxManual = document.getElementById("boxEntradaManual");
+
+      if (tipo === "SAIDA" && !regHojeCache[campoEntrada]) {
+        boxManual.classList.remove("hidden");
+      } else {
+        boxManual.classList.add("hidden");
+      }
+    }
+
+    async function carregarDadosDoMes() {
+      const agora = await obterHoraOficialAgora();
+      hojeKey = formatarDataKey(agora);
+      mesAtualKey = `${agora.getFullYear()}-${pad(agora.getMonth() + 1)}`;
+
+      const feriados = (await dbGet("feriados")) || {};
+      const config = (await dbGet("config")) || {};
+      const registrosMes = (await dbGet(`registros/${usuarioAtual.matricula}/${mesAtualKey}`)) || {};
+
+      regHojeCache = registrosMes[hojeKey] || {};
+      document.getElementById("slot_e1").textContent = regHojeCache.e1 || "--:--";
+      document.getElementById("slot_s1").textContent = regHojeCache.s1 || "--:--";
+      document.getElementById("slot_e2").textContent = regHojeCache.e2 || "--:--";
+      document.getElementById("slot_s2").textContent = regHojeCache.s2 || "--:--";
+
+      await aplicarDeteccaoAutomaticaTurno(true);
+
+      const temAlgumaBatida = Boolean(regHojeCache.e1 || regHojeCache.s1 || regHojeCache.e2 || regHojeCache.s2);
+      if (regHojeCache.assinatura) {
+        document.getElementById("areaAssinaturaDiaria").classList.add("hidden");
+        document.getElementById("areaAssinadoOk").classList.remove("hidden");
+        document.getElementById("imgAssinaturaHoje").src = regHojeCache.assinatura;
+        document.getElementById("statusDiaBadge").textContent = "Assinado";
+        document.getElementById("statusDiaBadge").className = "text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800";
+      } else {
+        document.getElementById("areaAssinaturaDiaria").classList.remove("hidden");
+        document.getElementById("areaAssinadoOk").classList.add("hidden");
+        document.getElementById("statusDiaBadge").textContent = temAlgumaBatida ? "Aguardando assinatura" : "Em aberto";
+      }
+
+      const diasUteis = obterDiasUteisDoMes(agora.getFullYear(), agora.getMonth(), feriados);
+      const ultimoDiaUtil = diasUteis[diasUteis.length - 1];
+      const fechamentoLiberado = (hojeKey === ultimoDiaUtil) || Boolean(config.fechamentoForcado && config.fechamentoForcado[mesAtualKey]);
+
+      diasPendentesGlobal = diasUteis.filter(dKey => {
+        if (dKey >= hojeKey) return false;
+        const r = registrosMes[dKey];
+        return !r || (!r.assinatura && !r.justificativaTipo);
+      });
+
+      const boxFechamento = document.getElementById("boxFechamento");
+      if (fechamentoLiberado && diasPendentesGlobal.length > 0) {
+        boxFechamento.classList.remove("hidden");
+        document.getElementById("qtdPendentes").textContent = diasPendentesGlobal.length;
+        renderizarFormularioPendentes(diasPendentesGlobal);
+        setTimeout(() => inicializarCanvas("canvasFechamento"), 50);
+      } else {
+        boxFechamento.classList.add("hidden");
+      }
+
+      renderizarHistoricoMes(diasUteis, registrosMes);
+    }
+
+    async function registrarBatida() {
+      const turno = document.getElementById("selectTurno").value;
+      const tipo = document.getElementById("selectTipoBatida").value;
+      const campoEntrada = turno === "1" ? "e1" : "e2";
+      const campoSaida = turno === "1" ? "s1" : "s2";
+
+      const agora = await obterHoraOficialAgora();
+      const horaAtual = `${pad(agora.getHours())}:${pad(agora.getMinutes())}`;
+      const regHoje = { ...(await dbGet(`registros/${usuarioAtual.matricula}/${mesAtualKey}/${hojeKey}`) || {}) };
+
+      if (tipo === "ENTRADA") {
+        if (regHoje[campoEntrada]) {
+          alert(`A entrada do ${turno}º turno já foi registrada às ${regHoje[campoEntrada]}.`);
+          return;
+        }
+        regHoje[campoEntrada] = horaAtual;
+      } else {
+        if (regHoje[campoSaida]) {
+          alert(`A saída do ${turno}º turno já foi registrada às ${regHoje[campoSaida]}.`);
+          return;
+        }
+
+        if (!regHoje[campoEntrada]) {
+          const horaManual = document.getElementById("inputEntradaManualHora").value;
+          const justManual = document.getElementById("inputEntradaManualJust").value.trim();
+
+          if (!horaManual) {
+            alert(`Informe o horário manual de entrada do ${turno}º turno antes de registrar a saída.`);
+            return;
+          }
+          if (horaManual >= horaAtual) {
+            alert("O horário manual de entrada deve ser anterior ao horário atual de saída.");
+            return;
+          }
+          if (justManual.length < 4) {
+            alert("Digite uma justificativa obrigatória para o lançamento manual da entrada.");
+            return;
+          }
+
+          regHoje[campoEntrada] = horaManual;
+          regHoje.ajustesManuais = regHoje.ajustesManuais || [];
+          regHoje.ajustesManuais.push({
+            turno: `${turno}º Turno`,
+            campo: campoEntrada,
+            hora: horaManual,
+            justificativa: justManual,
+            registradoEm: agora.toISOString()
+          });
+        }
+
+        regHoje[campoSaida] = horaAtual;
+      }
+
+      regHoje.atualizadoEm = agora.toISOString();
+      if (usarFirebase) regHoje.serverTimestamp = firebase.database.ServerValue.TIMESTAMP;
+
+      await dbSet(`registros/${usuarioAtual.matricula}/${mesAtualKey}/${hojeKey}`, regHoje);
+
+      document.getElementById("inputEntradaManualHora").value = "";
+      document.getElementById("inputEntradaManualJust").value = "";
+      await carregarDadosDoMes();
+    }
+
+    async function assinarDiaAtual() {
+      const regHoje = (await dbGet(`registros/${usuarioAtual.matricula}/${mesAtualKey}/${hojeKey}`)) || {};
+      const temBatida = Boolean(regHoje.e1 || regHoje.s1 || regHoje.e2 || regHoje.s2);
+      if (!temBatida) {
+        alert("Registre pelo menos um horário antes de assinar o dia.");
+        return;
+      }
+      if (!canvasStates["canvasDia"]?.assinado) {
+        alert("Por favor, desenhe sua assinatura no quadro antes de salvar.");
+        return;
+      }
+
+      const agora = await obterHoraOficialAgora();
+      const canvas = document.getElementById("canvasDia");
+      regHoje.assinatura = canvas.toDataURL("image/png");
+      regHoje.assinadoEm = agora.toISOString();
+      if (usarFirebase) regHoje.assinadoServerTs = firebase.database.ServerValue.TIMESTAMP;
+
+      await dbSet(`registros/${usuarioAtual.matricula}/${mesAtualKey}/${hojeKey}`, regHoje);
+      await carregarDadosDoMes();
+    }
+
+    function renderizarFormularioPendentes(dias) {
+      const container = document.getElementById("listaDiasPendentes");
+      container.innerHTML = dias.map(dKey => `
+        <div class="bg-white border border-amber-300 rounded-xl p-3 space-y-2">
+          <div class="flex justify-between items-center">
+            <span class="text-xs font-bold text-slate-800">Data: ${formatarDataBR(dKey)}</span>
+            <span class="text-[10px] bg-red-100 text-red-700 font-semibold px-2 py-0.5 rounded">Não assinado</span>
+          </div>
+          <select id="motivo_${dKey}" onchange="toggleCampoOutro('${dKey}')"
+            class="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-medium bg-slate-50">
+            <option value="">-- Selecione o motivo --</option>
+            <option value="FÉRIAS">Férias</option>
+            <option value="FOLGA">Folga</option>
+            <option value="LICENÇA">Licença</option>
+            <option value="OUTRO">Outro (especificar motivo)</option>
+          </select>
+          <textarea id="outro_${dKey}" rows="2" placeholder="Descreva obrigatoriamente o motivo da não assinatura..."
+            class="hidden w-full border border-amber-400 rounded-lg p-2 text-xs focus:outline-none focus:ring-1 focus:ring-amber-600"></textarea>
+        </div>
+      `).join("");
+    }
+
+    function toggleCampoOutro(dKey) {
+      const val = document.getElementById(`motivo_${dKey}`).value;
+      const txt = document.getElementById(`outro_${dKey}`);
+      if (val === "OUTRO") txt.classList.remove("hidden");
+      else txt.classList.add("hidden");
+    }
+
+    async function salvarFechamentoMensal() {
+      const payloadDias = [];
+
+      for (const dKey of diasPendentesGlobal) {
+        const tipo = document.getElementById(`motivo_${dKey}`).value;
+        const descOutro = document.getElementById(`outro_${dKey}`).value.trim();
+
+        if (!tipo) {
+          alert(`Selecione um motivo para o dia ${formatarDataBR(dKey)}.`);
+          return;
+        }
+        if (tipo === "OUTRO" && descOutro.length < 4) {
+          alert(`Informe o motivo detalhado no campo "Outro" para o dia ${formatarDataBR(dKey)}.`);
+          return;
+        }
+        payloadDias.push({ dKey, tipo, descOutro });
+      }
+
+      if (!canvasStates["canvasFechamento"]?.assinado) {
+        alert("Assine no quadro de confirmação do mês para concluir.");
+        return;
+      }
+
+      const assinaturaFechamento = document.getElementById("canvasFechamento").toDataURL("image/png");
+      const agora = await obterHoraOficialAgora();
+      const agoraIso = agora.toISOString();
+
+      for (const item of payloadDias) {
+        const regExistente = (await dbGet(`registros/${usuarioAtual.matricula}/${mesAtualKey}/${item.dKey}`)) || {};
+        regExistente.justificativaTipo = item.tipo;
+        regExistente.justificativaTexto = item.tipo === "OUTRO" ? item.descOutro : item.tipo;
+        regExistente.assinatura = assinaturaFechamento;
+        regExistente.fechadoEm = agoraIso;
+        if (usarFirebase) regExistente.fechadoServerTs = firebase.database.ServerValue.TIMESTAMP;
+        await dbSet(`registros/${usuarioAtual.matricula}/${mesAtualKey}/${item.dKey}`, regExistente);
+      }
+
+      alert("Fechamento mensal registrado com sucesso!");
+      await carregarDadosDoMes();
+    }
+
+    function renderizarHistoricoMes(diasUteis, registrosMes) {
+      const el = document.getElementById("listaHistoricoMes");
+      el.innerHTML = diasUteis.map(dKey => {
+        const r = registrosMes[dKey];
+        let statusHtml = "";
+
+        const marcaResumo = r ? [
+          r.e1 ? `E1:${r.e1}` : "",
+          r.s1 ? `S1:${r.s1}` : "",
+          r.e2 ? `E2:${r.e2}` : "",
+          r.s2 ? `S2:${r.s2}` : ""
+        ].filter(Boolean).join(" ") : "";
+
+        if (dKey > hojeKey) {
+          statusHtml = `<span class="text-slate-400">Futuro</span>`;
+        } else if (r && r.assinatura && !r.justificativaTipo) {
+          statusHtml = `<span class="text-emerald-700 font-semibold">✔ ${marcaResumo}</span>`;
+        } else if (r && r.justificativaTipo) {
+          statusHtml = `<span class="text-amber-700 font-semibold">Justificado (${r.justificativaTipo})</span>`;
+        } else if (dKey === hojeKey) {
+          statusHtml = `<span class="text-blue-700 font-semibold">Hoje ${marcaResumo ? `(${marcaResumo})` : "(Em aberto)"}</span>`;
+        } else {
+          statusHtml = `<span class="text-red-600 font-semibold">🔒 Pendente (libera no fim do mês)</span>`;
+        }
+
+        return `
+          <div class="py-2 flex justify-between items-center gap-2">
+            <span class="font-medium text-slate-700 shrink-0">${formatarDataBR(dKey)}</span>
+            <div class="text-right">${statusHtml}</div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      const matSalva = localStorage.getItem("ibc_ponto_matricula");
+      if (matSalva) {
+        document.getElementById("inputMatricula").value = matSalva;
+      }
+    });
+  </script>
+</body>
+</html>
